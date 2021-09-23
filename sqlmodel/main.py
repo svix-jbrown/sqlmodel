@@ -50,6 +50,7 @@ from sqlalchemy.orm.decl_api import DeclarativeMeta
 from sqlalchemy.orm.instrumentation import is_instrumented
 from sqlalchemy.sql.schema import MetaData
 from sqlalchemy.sql.sqltypes import LargeBinary, Time
+from sqlalchemy.sql.type_api import TypeEngine
 
 from .sql.sqltypes import GUID, AutoString
 
@@ -74,6 +75,7 @@ class FieldInfo(PydanticFieldInfo):
         unique = kwargs.pop("unique", False)
         index = kwargs.pop("index", Undefined)
         sa_column = kwargs.pop("sa_column", Undefined)
+        sa_column_type = kwargs.pop("sa_column_type", Undefined)
         sa_column_args = kwargs.pop("sa_column_args", Undefined)
         sa_column_kwargs = kwargs.pop("sa_column_kwargs", Undefined)
         if sa_column is not Undefined:
@@ -94,6 +96,7 @@ class FieldInfo(PydanticFieldInfo):
         self.unique = unique
         self.index = index
         self.sa_column = sa_column
+        self.sa_column_type = sa_column_type
         self.sa_column_args = sa_column_args
         self.sa_column_kwargs = sa_column_kwargs
 
@@ -157,6 +160,7 @@ def Field(
     nullable: Union[bool, UndefinedType] = Undefined,
     index: Union[bool, UndefinedType] = Undefined,
     sa_column: Union[Column, UndefinedType] = Undefined,  # type: ignore
+    sa_column_type: Union[TypeEngine, UndefinedType] = Undefined,  # type: ignore
     sa_column_args: Union[Sequence[Any], UndefinedType] = Undefined,
     sa_column_kwargs: Union[Mapping[str, Any], UndefinedType] = Undefined,
     schema_extra: Optional[Dict[str, Any]] = None,
@@ -381,6 +385,12 @@ class SQLModelMetaclass(ModelMetaclass, DeclarativeMeta):
 
 
 def get_sqlalchemy_type(field: ModelField) -> Any:
+    if hasattr(field.type_, "sa_column_type"):
+        sa_column_type = field.type_.sa_column_type
+        if callable(sa_column_type):
+            return sa_column_type()
+        else:
+            return sa_column_type
     if isinstance(field.type_, type) and field.shape == SHAPE_SINGLETON:
         # Check enums first as an enum can also be a str, needed by Pydantic/FastAPI
         if issubclass(field.type_, Enum):
@@ -429,7 +439,11 @@ def get_column_from_field(field: ModelField) -> Column:  # type: ignore
     sa_column = getattr(field.field_info, "sa_column", Undefined)
     if isinstance(sa_column, Column):
         return sa_column
-    sa_type = get_sqlalchemy_type(field)
+    sa_column_type = getattr(field.field_info, "sa_column_type", Undefined)
+    if sa_column_type is not Undefined:
+        sa_type = sa_column_type
+    else:
+        sa_type = get_sqlalchemy_type(field)
     primary_key = getattr(field.field_info, "primary_key", False)
     index = getattr(field.field_info, "index", Undefined)
     if index is Undefined:
